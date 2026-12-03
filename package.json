@@ -1,0 +1,10 @@
+{
+  "name": "oneware-strucpp",
+  "version": "0.8.1",
+  "license": "GPL-3.0-only",
+  "dependencies": {
+    "strucpp": "https://github.com/Autonomy-Logic/STruCpp/releases/download/v0.8.1/strucpp-0.8.1.tgz"
+  },
+  "private": true,
+  "description": "Shared STruCpp NativeTool for OneWare Studio"
+}

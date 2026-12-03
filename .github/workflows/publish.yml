@@ -1,0 +1,88 @@
+name: Publish STruCpp NativeTool
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate manifest and install locked dependencies
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const pkg = JSON.parse(fs.readFileSync('package.json'));
+          const lock = JSON.parse(fs.readFileSync('package-lock.json'));
+          const manifest = JSON.parse(fs.readFileSync('strucpp.json'));
+          assert.equal(manifest.id, 'STruCpp');
+          assert.equal(manifest.versions[0].version, pkg.version);
+          assert.equal(lock.packages['node_modules/strucpp'].version, pkg.version);
+          assert.equal(manifest.versions[0].targets[0].url, `https://github.com/${process.env.GITHUB_REPOSITORY}/releases/download/${pkg.version}/STruCpp_${pkg.version}_all.tar.gz`);
+          JS
+          npm ci --omit=dev --ignore-scripts --no-bin-links
+          git diff --exit-code -- package.json package-lock.json
+      - name: Build and verify archive
+        run: |
+          set -euo pipefail
+          version=$(node -p 'require("./package.json").version')
+          mkdir -p dist/staging dist/verify
+          cp package.json package-lock.json LICENSE README.md dist/staging/
+          cp -a node_modules dist/staging/
+          # No platform-dependent executable shims are required: consumers invoke Node directly.
+          rm -rf dist/staging/node_modules/.bin
+          if find dist/staging/node_modules \( -name '*.node' -o -type l \) -print | grep -q .; then
+            echo 'Unexpected native addon or symlink; review platform portability.' >&2
+            exit 1
+          fi
+          archive="dist/STruCpp_${version}_all.tar.gz"
+          tar -czf "$archive" -C dist/staging package.json package-lock.json LICENSE README.md node_modules
+          tar -xzf "$archive" -C dist/verify
+          cd dist/verify
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {createRequire} from 'node:module';
+          import {compile, discoverSTFiles, discoverStlibs} from 'strucpp/node';
+          const require = createRequire(import.meta.url);
+          assert.equal(require('strucpp/package.json').version, require('./package.json').version);
+          for (const fn of [compile, discoverSTFiles, discoverStlibs]) assert.equal(typeof fn, 'function');
+          console.log(require.resolve('strucpp/dist/browser-server.js'));
+          JS
+          node node_modules/strucpp/dist/node/cli.js --version
+      - name: Collect upstream source and packaging scripts
+        run: |
+          set -euo pipefail
+          version=$(node -p 'require("./package.json").version')
+          mkdir -p dist/source
+          git clone --depth 1 --branch "v${version}" --recurse-submodules https://github.com/Autonomy-Logic/STruCpp.git dist/source/STruCpp
+          git -C dist/source/STruCpp rev-parse HEAD > dist/source/UPSTREAM_COMMIT.txt
+          test -f dist/source/STruCpp/package.json
+          find dist/source/STruCpp -name .git -prune -exec rm -rf {} +
+          mkdir -p dist/source/OneWare.STruCpp/.github/workflows
+          cp package.json package-lock.json strucpp.json README.md LICENSE dist/source/OneWare.STruCpp/
+          cp .github/workflows/publish.yml dist/source/OneWare.STruCpp/.github/workflows/
+          tar -czf "dist/STruCpp_${version}_source.tar.gz" -C dist/source .
+          (cd dist && sha256sum "STruCpp_${version}_all.tar.gz" "STruCpp_${version}_source.tar.gz" > SHA256SUMS.txt)
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(node -p 'require("./package.json").version')
+          if gh release view "$version" >/dev/null 2>&1; then
+            echo 'Release already exists; use a new version instead of replacing existing artifacts.' >&2
+            exit 1
+          fi
+          gh release create "$version" \
+            "dist/STruCpp_${version}_all.tar.gz" \
+            "dist/STruCpp_${version}_source.tar.gz" \
+            dist/SHA256SUMS.txt \
+            --target "$GITHUB_SHA" --title "STruCpp $version" \
+            --notes "Unmodified upstream STruCpp v${version} npm distribution with locked runtime dependencies. Source archive and SHA256 checksums provided. NodeJS NativeTool required."
