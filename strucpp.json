@@ -3,7 +3,7 @@
     "name": "STruCpp",
     "category": "Binaries",
     "type": "NativeTool",
-    "description": "Shared IEC 61131-3 Structured Text compiler and browser-worker language server for OneWare Studio extensions. Requires the NodeJS NativeTool.",
+    "description": "Shared IEC 61131-3 Structured Text compiler and native Node.js language server for OneWare Studio extensions. Requires the NodeJS NativeTool.",
     "license": "GPL-3.0-only (with third-party notices)",
     "links": [
         {
@@ -16,7 +16,7 @@
         },
         {
             "name": "Release",
-            "url": "https://github.com/pcbpat/OneWare.STruCpp/releases/tag/0.8.1"
+            "url": "https://github.com/pcbpat/OneWare.STruCpp/releases/tag/0.8.1.1"
         }
     ],
     "tabs": [
@@ -30,6 +30,22 @@
         }
     ],
     "versions": [
+        {
+            "version": "0.8.1.1",
+            "dependencies": [
+                {
+                    "id": "NodeJS",
+                    "minVersion": "22.0.0"
+                }
+            ],
+            "targets": [
+                {
+                    "target": "all",
+                    "url": "https://github.com/pcbpat/OneWare.STruCpp/releases/download/0.8.1.1/STruCpp_0.8.1.1_all.tar.gz",
+                    "isArchive": true
+                }
+            ]
+        },
         {
             "version": "0.8.1",
             "dependencies": [

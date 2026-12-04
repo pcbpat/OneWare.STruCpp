@@ -1,0 +1,22 @@
+OneWare.STruCpp packaging revision 0.8.1.1
+
+Inputs inspected: OneWare.STruCpp(1).zip; OneWare.StructuredText_reworked.zip.
+Upstream: v0.8.1, commit c66424cdcd08ea3c3725333770266a16c10b7113.
+Release asset SHA-256 values checked against GitHub release metadata.
+OneWare SDK 1.0.47 SemanticVersion source supports four numeric components.
+
+Local checks (Node 22.16.0, Python):
+- python -m unittest discover -s tests -v: 7 passed (synthetic archives and mock stdio server).
+- Python syntax compilation: passed.
+- Workflow YAML parsing and Ubuntu bash syntax checks: passed.
+- JSON parsing: passed.
+- StructuredText plugin's minimum NativeTool version and exact Node argument string: match.
+- package.json, package-lock.json and LICENSE: byte-identical to uploaded archive.
+
+Pending: download real upstream artifacts, npm ci, actual VSIX extraction, cross-platform
+archive verification and native LSP smoke tests in GitHub Actions. Local GitHub DNS
+lookup failed; actual release binaries were not available to test in this environment.
+The mock server confirms client framing and launch, not ST analysis. Live OneWare
+configuration/dynamic registration, filesystem watching and references remain untested.
+Corresponding-source and third-party notice completeness require review before publishing.
+No commits, pushes or releases were created; other repositories untouched.

@@ -2,87 +2,136 @@ name: Publish STruCpp NativeTool
 
 on:
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Publish immutable release (only after corresponding-source and license review)'
+        type: boolean
+        default: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  publish:
+  package:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Validate manifest and install locked dependencies
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate release metadata and extraction tests
         run: |
-          node --input-type=module <<'JS'
-          import fs from 'node:fs';
-          import assert from 'node:assert/strict';
-          const pkg = JSON.parse(fs.readFileSync('package.json'));
-          const lock = JSON.parse(fs.readFileSync('package-lock.json'));
-          const manifest = JSON.parse(fs.readFileSync('strucpp.json'));
-          assert.equal(manifest.id, 'STruCpp');
-          assert.equal(manifest.versions[0].version, pkg.version);
-          assert.equal(lock.packages['node_modules/strucpp'].version, pkg.version);
-          assert.equal(manifest.versions[0].targets[0].url, `https://github.com/${process.env.GITHUB_REPOSITORY}/releases/download/${pkg.version}/STruCpp_${pkg.version}_all.tar.gz`);
-          JS
-          npm ci --omit=dev --ignore-scripts --no-bin-links
-          git diff --exit-code -- package.json package-lock.json
-      - name: Build and verify archive
+          python scripts/package_native.py
+          python -m unittest discover -s tests -v
+      - name: Download official release assets and install locked dependencies
         run: |
           set -euo pipefail
-          version=$(node -p 'require("./package.json").version')
-          mkdir -p dist/staging dist/verify
-          cp package.json package-lock.json LICENSE README.md dist/staging/
+          upstream=$(node -p 'require("./release.json").upstreamVersion')
+          base="https://github.com/Autonomy-Logic/STruCpp/releases/download/v${upstream}"
+          mkdir -p dist/downloads
+          curl --fail --location --retry 3 "$base/strucpp-${upstream}.tgz" -o dist/downloads/compiler.tgz
+          curl --fail --location --retry 3 "$base/strucpp-vscode-${upstream}.vsix" -o dist/downloads/server.vsix
+          python scripts/package_native.py --npm dist/downloads/compiler.tgz --vsix dist/downloads/server.vsix --destination dist/staging/LanguageServer
+          npm cache add "$(pwd)/dist/downloads/compiler.tgz" --ignore-scripts
+          npm ci --omit=dev --ignore-scripts --no-bin-links
+          git diff --exit-code -- package.json package-lock.json
+          cp package.json package-lock.json release.json LICENSE README.md dist/staging/
           cp -a node_modules dist/staging/
-          # No platform-dependent executable shims are required: consumers invoke Node directly.
           rm -rf dist/staging/node_modules/.bin
-          if find dist/staging/node_modules \( -name '*.node' -o -type l \) -print | grep -q .; then
+      - name: Collect source, licenses and dependency distributions
+        run: |
+          set -euo pipefail
+          upstream=$(node -p 'require("./release.json").upstreamVersion')
+          commit=$(node -p 'require("./release.json").upstreamCommit')
+          mkdir -p dist/source/STruCpp dist/source/OneWare.STruCpp/.github/workflows
+          curl --fail --location --retry 3 "https://github.com/Autonomy-Logic/STruCpp/archive/${commit}.tar.gz" -o dist/downloads/upstream-source.tar.gz
+          tar -xzf dist/downloads/upstream-source.tar.gz -C dist/source/STruCpp --strip-components=1
+          test "$(node -p 'require("./dist/source/STruCpp/package.json").version')" = "$upstream"
+          test -f dist/source/STruCpp/vscode-extension/server/src/server.ts
+          test -f dist/source/STruCpp/vscode-extension/esbuild.mjs
+          # v0.8.1 has no Git submodules; fail rather than omit sources on a future revision.
+          test ! -f dist/source/STruCpp/.gitmodules || test ! -s dist/source/STruCpp/.gitmodules
+          printf '%s\n' "$commit" > dist/source/UPSTREAM_COMMIT.txt
+          mkdir -p dist/staging/LanguageServer/UpstreamLicenses
+          cp dist/source/STruCpp/LICENSE dist/source/STruCpp/COPYING dist/source/STruCpp/COPYING.RUNTIME dist/staging/LanguageServer/UpstreamLicenses/
+          python scripts/collect_dependency_sources.py dist/source/STruCpp dist/source/npm-dependencies dist/staging/ThirdPartyNotices
+          cp package.json package-lock.json release.json strucpp.json README.md LICENSE dist/source/OneWare.STruCpp/
+          cp -a scripts tests dist/source/OneWare.STruCpp/
+          find dist/source/OneWare.STruCpp -type d -name __pycache__ -prune -exec rm -rf {} +
+          cp .github/workflows/publish.yml dist/source/OneWare.STruCpp/.github/workflows/
+          cp README.md dist/source/SOURCE_REVIEW.md
+      - name: Create portable archives
+        run: |
+          set -euo pipefail
+          version=$(node -p 'require("./release.json").packageVersion')
+          if find dist/staging \( -name '*.node' -o -type l \) -print | grep -q .; then
             echo 'Unexpected native addon or symlink; review platform portability.' >&2
             exit 1
           fi
-          archive="dist/STruCpp_${version}_all.tar.gz"
-          tar -czf "$archive" -C dist/staging package.json package-lock.json LICENSE README.md node_modules
-          tar -xzf "$archive" -C dist/verify
-          cd dist/verify
-          node --input-type=module <<'JS'
-          import assert from 'node:assert/strict';
-          import {createRequire} from 'node:module';
-          import {compile, discoverSTFiles, discoverStlibs} from 'strucpp/node';
-          const require = createRequire(import.meta.url);
-          assert.equal(require('strucpp/package.json').version, require('./package.json').version);
-          for (const fn of [compile, discoverSTFiles, discoverStlibs]) assert.equal(typeof fn, 'function');
-          console.log(require.resolve('strucpp/dist/browser-server.js'));
-          JS
-          node node_modules/strucpp/dist/node/cli.js --version
-      - name: Collect upstream source and packaging scripts
-        run: |
-          set -euo pipefail
-          version=$(node -p 'require("./package.json").version')
-          mkdir -p dist/source
-          git clone --depth 1 --branch "v${version}" --recurse-submodules https://github.com/Autonomy-Logic/STruCpp.git dist/source/STruCpp
-          git -C dist/source/STruCpp rev-parse HEAD > dist/source/UPSTREAM_COMMIT.txt
-          test -f dist/source/STruCpp/package.json
-          find dist/source/STruCpp -name .git -prune -exec rm -rf {} +
-          mkdir -p dist/source/OneWare.STruCpp/.github/workflows
-          cp package.json package-lock.json strucpp.json README.md LICENSE dist/source/OneWare.STruCpp/
-          cp .github/workflows/publish.yml dist/source/OneWare.STruCpp/.github/workflows/
+          tar -czf "dist/STruCpp_${version}_all.tar.gz" -C dist/staging .
           tar -czf "dist/STruCpp_${version}_source.tar.gz" -C dist/source .
           (cd dist && sha256sum "STruCpp_${version}_all.tar.gz" "STruCpp_${version}_source.tar.gz" > SHA256SUMS.txt)
-      - name: Publish release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-tool-release
+          path: |
+            dist/STruCpp_*_all.tar.gz
+            dist/STruCpp_*_source.tar.gz
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+  verify:
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-tool-release
+          path: dist
+      - name: Verify installed archive, compiler API and native LSP
+        run: python scripts/verify_archive.py
+
+  publish:
+    needs: [package, verify]
+    if: ${{ inputs.publish_release }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-tool-release
+          path: dist
+      - name: Publish new immutable release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          version=$(node -p 'require("./package.json").version')
+          version=$(node -p 'require("./release.json").packageVersion')
+          upstream=$(node -p 'require("./release.json").upstreamVersion')
+          (cd dist && sha256sum -c SHA256SUMS.txt)
           if gh release view "$version" >/dev/null 2>&1; then
-            echo 'Release already exists; use a new version instead of replacing existing artifacts.' >&2
+            echo 'Release already exists; choose a new packaging revision.' >&2
             exit 1
           fi
           gh release create "$version" \
             "dist/STruCpp_${version}_all.tar.gz" \
             "dist/STruCpp_${version}_source.tar.gz" \
             dist/SHA256SUMS.txt \
-            --target "$GITHUB_SHA" --title "STruCpp $version" \
-            --notes "Unmodified upstream STruCpp v${version} npm distribution with locked runtime dependencies. Source archive and SHA256 checksums provided. NodeJS NativeTool required."
+            --target "$GITHUB_SHA" --title "STruCpp $version (upstream v$upstream)" \
+            --notes "Unmodified upstream v${upstream} compiler distribution and native Node.js LSP extracted from the official GitHub VSIX. Includes locked runtime dependencies, source archive and checksums. NodeJS NativeTool required."
