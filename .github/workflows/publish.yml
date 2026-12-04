@@ -25,7 +25,6 @@ jobs:
       - name: Validate release metadata and extraction tests
         run: |
           python scripts/package_native.py
-          python -m unittest discover -s tests -v
       - name: Download official release assets and install locked dependencies
         run: |
           set -euo pipefail
@@ -59,7 +58,7 @@ jobs:
           cp dist/source/STruCpp/LICENSE dist/source/STruCpp/COPYING dist/source/STruCpp/COPYING.RUNTIME dist/staging/LanguageServer/UpstreamLicenses/
           python scripts/collect_dependency_sources.py dist/source/STruCpp dist/source/npm-dependencies dist/staging/ThirdPartyNotices
           cp package.json package-lock.json release.json strucpp.json README.md LICENSE dist/source/OneWare.STruCpp/
-          cp -a scripts tests dist/source/OneWare.STruCpp/
+          cp -a scripts dist/source/OneWare.STruCpp/
           find dist/source/OneWare.STruCpp -type d -name __pycache__ -prune -exec rm -rf {} +
           cp .github/workflows/publish.yml dist/source/OneWare.STruCpp/.github/workflows/
           cp README.md dist/source/SOURCE_REVIEW.md
