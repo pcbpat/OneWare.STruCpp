@@ -17,7 +17,7 @@ BASE = f'https://github.com/Autonomy-Logic/STruCpp/releases/download/v{UPSTREAM}
 def validate():
     pkg = json.loads((ROOT / 'package.json').read_text())
     lock = json.loads((ROOT / 'package-lock.json').read_text())
-    manifest = json.loads((ROOT / 'strucpp.json').read_text())
+    manifest = json.loads((ROOT / 'oneware-extension.json').read_text())
     assert manifest['id'] == 'STruCpp'
     assert pkg['version'] == lock['version'] == lock['packages']['']['version'] == UPSTREAM
     expected = f'{BASE}/strucpp-{UPSTREAM}.tgz'
